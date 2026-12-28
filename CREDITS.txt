@@ -1,0 +1,1 @@
+Textures gravel, grass, brick : CC0 (ambientCG), via scikit-image.

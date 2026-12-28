@@ -1,0 +1,14 @@
+clickable_minimum_required: 8.0.0
+builder: rust
+framework: ubuntu-touch-24.04-1.x
+install_root_data:
+  - assets
+  - manifest.json
+  - turbofolies.apparmor
+  - turbofolies.desktop
+ignore:
+  - .gitignore
+  - README.md
+  - target
+  - build
+  - "*.click"

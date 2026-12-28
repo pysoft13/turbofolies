@@ -1,0 +1,4 @@
+{"name":"turbofolies.thierrydurand","version":"5.9.0","title":"Turbo Folies",
+"description":"Course de karts 3D avec animaux","maintainer":"Thierry Durand <thierry@example.local>",
+"architecture":"@CLICK_ARCH@","framework":"ubuntu-touch-24.04-1.x",
+"hooks":{"turbofolies":{"apparmor":"turbofolies.apparmor","desktop":"turbofolies.desktop"}}}

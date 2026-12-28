@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Turbo Folies
+Exec=turbofolies
+Icon=assets/icon.png
+Type=Application
+Terminal=false
+X-Ubuntu-Touch=true
+X-Ubuntu-Supported-Orientations=landscape
+X-Ubuntu-Single-Instance=true
+Categories=Game;ActionGame;SportsGame;
