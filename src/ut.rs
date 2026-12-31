@@ -58,7 +58,7 @@ pub fn window_conf() -> Conf {
     // Exécuté avant l'initialisation EGL/Mesa : redirige le cache shaders vers le dossier
     // autorisé par AppArmor sans passer par un script wrapper launch.sh.
     let ut_pkg = detect_ubuntu_touch();
-    let is_ubuntu_touch = ut_pkg.is_some();
+    let _is_ubuntu_touch = ut_pkg.is_some();
     if let Some(ref pkg) = ut_pkg {
         configure_mesa_cache(pkg);
     }

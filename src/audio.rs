@@ -47,13 +47,13 @@ pub fn start() {
                 hz += (goal - hz) * 0.002;
                 ph = (ph + hz / 44100.0).fract();
                 let saw = |k: f32| (ph * k).fract() * 2.0 - 1.0;
-                let mut v = if goal > 0.0 { (saw(1.0) * 0.5 + saw(2.0) + saw(3.0) * 0.4 + low).clamp(-1.2, 1.2) * 0.16 } else { 0.0 };
+                let mut v = if goal > 0.0 { (saw(1.0) * 0.5 + saw(2.0) + saw(3.0) * 0.4 + low).clamp(-1.2, 1.2) * 0.07 } else { 0.0 };
                 v += (low * 0.8 + white * 0.12) * skid + low * 2.5 * crash;
                 v += (t * pitch * std::f32::consts::TAU).sin() * beep.min(0.3);
                 beep = (beep - 0.00013).max(0.0);
                 crash *= 0.9995;
                 t = (t + 1.0 / 22050.0).fract();
-                v += i16::from_le_bytes([music[m], music[m + 1]]) as f32 / 32768.0 * if goal > 0.0 { 0.42 } else { 0.75 };
+                v += i16::from_le_bytes([music[m], music[m + 1]]) as f32 / 32768.0 * if goal > 0.0 { 0.55 } else { 0.75 };
                 m = (m + 2) % music.len();
                 *out = (v.clamp(-1.0, 1.0) * 30000.0) as i16;
             }

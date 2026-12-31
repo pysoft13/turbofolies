@@ -1,4 +1,5 @@
 mod audio;
+mod candy;
 mod ut;
 use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
 use macroquad::miniquad::{Comparison, FilterMode, MipmapFilterMode, TextureWrap, UniformDesc, UniformType};
@@ -90,8 +91,8 @@ fn kart_bodies() -> [Texture2D; 4] {
         let weave = (wx * wy) * 0.45 + 0.5;
         let weave2 = (((x + y) * 48.0).sin().abs() * ((x - y) * 48.0).cos().abs()) * 0.2;
         // Stries eclair / racing
-        let streak = if ((x * 1.5 + y * 7.0).fract() < 0.06) { 1.35 }
-            else if ((x * 1.5 + y * 7.0 + 0.5).fract() < 0.03) { 0.7 }
+        let streak = if (x * 1.5 + y * 7.0).fract() < 0.06 { 1.35 }
+            else if (x * 1.5 + y * 7.0 + 0.5).fract() < 0.03 { 0.7 }
             else { 1.0 };
         // Micro noise
         let grain = n2(x * 80.0, y * 80.0) * 0.1 + 0.95;
@@ -100,6 +101,7 @@ fn kart_bodies() -> [Texture2D; 4] {
     });
     [wood, metal, rocket, carbon]
 }
+#[allow(dead_code)]
 fn apply_body_uvs(m: &mut Mesh) {
     for v in &mut m.vertices {
         let p = v.position;
@@ -162,6 +164,7 @@ fn eyes(m: &mut Mesh, p: Vec3, r: f32) {
         ball(m, p + vec3(x, 0., r * 0.8), Vec3::splat(r * 0.45), BLACK);
     }
 }
+#[allow(dead_code)]
 fn eye(m: &mut Mesh, p: Vec3, r: f32, iris: Color) {
     ball(m, p, Vec3::splat(r), WHITE);
     ball(m, p + vec3(0., 0., r * 0.72), Vec3::splat(r * 0.56), iris);
@@ -196,7 +199,7 @@ fn banana(t: &Texture2D) -> Mesh {
     let mut m = mesh(t);
     let p = |k: usize| { let a = k as f32 * 0.4 - 1.2; vec3(a.sin() * 1.3, 0.35 + (1. - a.cos()) * 1.1, 0.) };
     let r = |k: usize| 0.4 - 0.035 * (k as f32 - 3.).powi(2);
-    for k in 0..6 { tube(&mut m, p(k), p(k + 1), r(k), r(k + 1), rgb(0xffe135)); }
+    for k in 0..4 { tube(&mut m, p(k), p(k + 1), r(k), r(k + 1), rgb(0xffe135)); }
     tube(&mut m, p(6), p(6) + vec3(0.15, 0.25, 0.), 0.09, 0.07, rgb(0x5a3a10));
     m
 }
@@ -247,6 +250,17 @@ fn path(m: &mut Mesh, pts: &[Vec3], r: f32, col: Color) {
     for w in pts.windows(2) { tube(m, w[0], w[1], r, r, col); ball(m, w[1], Vec3::splat(r), col); }
 }
 fn tri(m: &mut Mesh, a: Vec3, b: Vec3, c: Vec3, col: Color) { quad(m, [a, b, c, c], col); }
+fn spectator(m: &mut Mesh, at: Vec3, size: f32, who: usize, mirror: bool, along: f32) {
+    let k = m.vertices.len();
+    quad(m, [at; 4], WHITE);
+    let (mut a, mut b) = ((who % 8) as f32 / 8. + 0.002, (who % 8 + 1) as f32 / 8. - 0.002);
+    if mirror { std::mem::swap(&mut a, &mut b); }
+    let corners = [(-0.5, 0., a, 0.249), (0.5, 0., b, 0.249), (0.5, 1., b, 0.001), (-0.5, 1., a, 0.001)];
+    for (v, (x, y, u, t)) in m.vertices[k..].iter_mut().zip(corners) { v.uv = vec2(u, t); v.normal = vec4(x * size, y * size, along, -6.); }
+}
+// segments de piste bordés de gradins (côté extérieur)
+fn stands(i: usize) -> bool { i < 16 || i > N - 16 || (96..112).contains(&i) || (196..212).contains(&i) }
+fn near_stands(i: usize) -> bool { (i + N - 2..=i + N + 2).any(|k| stands(k % N)) }
 fn card(t: &Texture2D, w: f32) -> Mesh {
     let mut m = mesh(t);
     quad(&mut m, [vec3(-w / 2., 0., 0.), vec3(w / 2., 0., 0.), vec3(w / 2., w, 0.), vec3(-w / 2., w, 0.)], WHITE);
@@ -345,7 +359,7 @@ fn draw_car(m: &[Mesh], at: Mat4, spin: f32, steer: f32, lift: f32, speed: f32) 
     let ox = light_xz.x * (1.4 + lift * 1.3);
     let oz = light_xz.z * (1.4 + lift * 1.3) - skew * 1.6;
     // 3 couches : contact, milieu, large douce
-    for (i, (sc, yoff, dark)) in [(1.55f32, 0.015, 0.7), (1.15, 0.025, 0.85), (0.8, 0.04, 1.0)].into_iter().enumerate() {
+    for (i, (sc, yoff, _dark)) in [(1.55f32, 0.015, 0.7), (1.15, 0.025, 0.85), (0.8, 0.04, 1.0)].into_iter().enumerate() {
         let sx = sc * stretch * h_fade;
         let sz = sc * (0.9 + stretch * 0.25) * h_fade;
         let k = 0.6 + i as f32 * 0.28;
@@ -367,14 +381,37 @@ const VERT: &str = "#version 100
 attribute vec3 position; attribute vec2 texcoord; attribute vec4 color0; attribute vec4 normal;
 varying vec2 uv; varying lowp vec4 color; varying mediump vec3 n; varying mediump vec3 p; varying mediump float g; varying mediump float d;
 uniform mat4 Model; uniform mat4 Projection; uniform float rot;
+uniform mediump vec3 eye; uniform highp float time;
 void main() {
   vec4 w = Model * vec4(position, 1.0);
+  uv = texcoord;
+  if (normal.w < -5.0) {
+    // spectateur : panneau tourne vers la camera, pose (ligne de l atlas) et saut animes
+    vec2 to = eye.xz - w.xz;
+    float dist = max(length(to), 0.001);
+    float h = fract(sin(dot(w.xz, vec2(12.9898, 78.233))) * 43758.5453);
+    float h2 = fract(h * 17.31);
+    // ola qui parcourt les gradins par moments
+    float ola = clamp((sin(time * 2.4 - normal.z * 0.24) - 0.8) * 5.0, 0.0, 1.0) * step(0.0, sin(time * 0.4));
+    float beat = sin(time * (5.0 + 5.0 * h2) + h * 6.2831);
+    float pose = 0.0;
+    float hop = 0.0;
+    if (ola > 0.15) { pose = 1.0; hop = ola * 0.6; }
+    else if (dist < 42.0 && h < 0.65) { pose = 1.0; hop = abs(beat) * 0.35; }
+    else if (h < 0.3) { pose = step(0.2, beat); hop = max(beat - 0.2, 0.0) * 0.35; }
+    else if (h < 0.55) { pose = 1.0 + step(0.0, beat); }
+    else if (h < 0.75) { pose = 3.0; hop = abs(beat) * 0.07; }
+    else { pose = step(0.9, sin(time * 0.9 + h * 40.0)); }
+    float sway = sin(time * (2.0 + 2.0 * h2) + h * 20.0) * 0.09 * normal.y;
+    w.xz += vec2(to.y, -to.x) / dist * (normal.x + sway);
+    w.y += normal.y + hop;
+    uv.y += pose * 0.25;
+  }
   gl_Position = Projection * w;
   p = w.xyz;
   n = (Model * vec4(normal.xyz, 0.0)).xyz;
   g = normal.w;
   color = color0 * 0.0039215686;
-  uv = texcoord;
   d = gl_Position.w;
   if (rot != 0.0) gl_Position.xy = vec2(-gl_Position.y, gl_Position.x) * rot;
 }";
@@ -382,7 +419,24 @@ const FRAG: &str = "#version 100
 precision mediump float;
 varying highp vec2 uv; varying lowp vec4 color; varying mediump vec3 n; varying mediump vec3 p; varying mediump float g; varying mediump float d;
 uniform sampler2D Texture; uniform vec3 eye; uniform vec3 fog;
+uniform highp float time;
 void main() {
+  if (g < -5.0) {
+    lowp vec4 s = color * texture2D(Texture, uv);
+    if (s.a < 0.5) discard;
+    lowp float dark = 1.0 - step(dot(fog, vec3(0.333)), 0.12) * 0.3;
+    gl_FragColor = vec4(mix(s.rgb * dark, fog, clamp((d - 90.0) * 0.0022, 0.0, 1.0)), 1.0);
+    return;
+  }
+  if (g < -3.5) {
+    vec3 a1 = texture2D(Texture, uv + vec2(time * 0.018, time * 0.011)).rgb;
+    vec3 a2 = texture2D(Texture, uv * 1.9 - vec2(time * 0.022, -time * 0.007)).rgb;
+    vec3 sea = color.rgb * (a1 + a2) * 0.6 + vec3(1.0, 0.97, 0.85) * max(a1.r + a2.r - 1.1, 0.0) * 1.3;
+    vec3 look = normalize(eye - p);
+    sea = mix(sea, vec3(0.75, 0.9, 1.0), 0.4 * pow(1.0 - max(look.y, 0.0), 4.0));
+    gl_FragColor = vec4(mix(sea, fog, clamp((d - 150.0) / 900.0, 0.0, 0.65)), color.a);
+    return;
+  }
   // --- early outs (ombres / soft / unlit) ---
   if (g < -1.5) {
     float a = 1.0 - clamp(length((uv - 0.5) * 2.5), 0.0, 1.0);
@@ -439,10 +493,15 @@ void main() {
   mediump float night = step(dot(fog, vec3(0.333)), 0.12);
   c *= 1.0 - night * 0.55;
   c += t.rgb * night * 0.55 * clamp(1.0 - d * 0.015, 0.0, 1.0);
+  if (p.y < -0.78) {
+    mediump float wave = sin(p.x * 0.9 + time * 1.6) + sin(p.z * 0.8 - time * 1.3) + sin((p.x + p.z) * 0.5 + time);
+    c = c * vec3(0.6, 0.88, 1.0) + vec3(0.25, 0.4, 0.4) * pow(max(wave / 3.0, 0.0), 3.0);
+  }
   c = clamp(c, 0.0, 1.0);
   // Fog
   mediump float fogk = clamp((d - 80.0) * 0.0022, 0.0, 1.0);
   lowp float alpha = (g > 1.9 && g < 2.3) ? 0.45 : t.a;
+  if (p.y < -0.78 && eye.y < -0.72) { gl_FragColor = vec4(mix(c, vec3(0.02, 0.3, 0.45), clamp((d - 16.0) / 120.0, 0.0, 0.92)), alpha); return; }
   gl_FragColor = vec4(mix(c, fog, fogk), alpha);
 }";
 
@@ -451,7 +510,7 @@ fn material(fog: Color) -> Material {
         ShaderSource::Glsl { vertex: VERT, fragment: FRAG },
         MaterialParams {
             pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, color_blend: Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))), ..Default::default() },
-            uniforms: vec![UniformDesc::new("eye", UniformType::Float3), UniformDesc::new("fog", UniformType::Float3), UniformDesc::new("rot", UniformType::Float1)],
+            uniforms: vec![UniformDesc::new("eye", UniformType::Float3), UniformDesc::new("fog", UniformType::Float3), UniformDesc::new("rot", UniformType::Float1), UniformDesc::new("time", UniformType::Float1)],
             ..Default::default()
         },
     ).expect("shader");
@@ -469,7 +528,7 @@ fn load(bytes: &[u8]) -> Texture2D {
     t
 }
 
-struct World { p: Vec<Vec3>, meshes: Vec<Mesh>, mat: Material, sky: Texture2D, zones: Vec<(f32, f32, usize)> }
+struct World { p: Vec<Vec3>, meshes: Vec<Mesh>, mat: Material, sky: Texture2D, zones: Vec<(f32, f32, usize)>, water: Vec<Mesh>, fish: Vec<Mesh>, bubble: Vec<Mesh>, back: Vec<Mesh> }
 impl World {
     fn tan(&self, i: usize) -> Vec3 { (self.p[(i + 1) % N] - self.p[(i + N - 1) % N]).normalize() }
     fn edge(&self, i: usize, x: f32, y: f32) -> Vec3 {
@@ -489,7 +548,7 @@ impl World {
     fn new(n: usize) -> Self {
         // ciel, horizon, sol, relief
         let [_top, fog, soil, _hill] = [
-            [0x1e90ff, 0xc8f0ff, 0x5fd035, 0x2e8b57],
+            [0xc7307f, 0xffc4da, 0xff9ec4, 0xffb3d9], // 0: Prairie Bonbon / pays des sucreries
             [0x00a8e8, 0xfff0b0, 0xffd873, 0x0096be],
             [0x0a0430, 0x4a1a7a, 0x3a1a82, 0x10132a], [0x3a7bd5, 0xe8f4ff, 0xf4f8ff, 0x8aa8c8], [0x2a0a10, 0xa0381a, 0x5a302a, 0x2a1418], [0x3a8ee6, 0xffe6b0, 0xf0c070, 0xbe8246], [0x050a25, 0x1e4682, 0x182848, 0x0c142d], [0x008ce6, 0xc8f0ff, 0x1a90d0, 0x1e6e5a], [0x02030e, 0x0c0e1e, 0x30323e, 0x090a18],
             [0x0a0520, 0x1a0a40, 0x000010, 0x050510], // 9: Rainbow Road
@@ -514,7 +573,7 @@ impl World {
             load([&include_bytes!("../assets/sky0.png")[..], &include_bytes!("../assets/sky1.png")[..], &include_bytes!("../assets/sky2.png")[..], &include_bytes!("../assets/sky3.png")[..], &include_bytes!("../assets/sky4.png")[..], &include_bytes!("../assets/sky5.png")[..], &include_bytes!("../assets/sky6.png")[..], &include_bytes!("../assets/sky7.png")[..], &include_bytes!("../assets/sky8.png")[..]][n])
         };
         let white = tex(2, 2, |_, _| WHITE);
-        let [_road_png, grass, ads, crowd, garage] = [load(include_bytes!("../assets/road.png")), load(include_bytes!("../assets/grass.png")), load(include_bytes!("../assets/ads.png")), load(include_bytes!("../assets/crowd.png")), load(include_bytes!("../assets/garage.png"))];
+        let [_road_png, grass, ads, fans, garage] = [load(include_bytes!("../assets/road.png")), load(include_bytes!("../assets/grass.png")), load(include_bytes!("../assets/ads.png")), load(include_bytes!("../assets/fans.png")), load(include_bytes!("../assets/garage.png"))];
         let [sand, fence, _tree] = [load(include_bytes!("../assets/gravel.png")), load(include_bytes!("../assets/fence.png")), load(include_bytes!("../assets/tree.png"))];
         let planks = load(include_bytes!("../assets/planks.png"));
         // --- Textures de piste thématiques (procédurales, tileables) ---
@@ -526,7 +585,7 @@ impl World {
             let base = 0.52 + nse * 0.1 + grit - crack;
             let line = if (u - 0.5).abs() < 0.03 && ((v * 10.) as i32 % 2 == 0) { 0.95 } else { 0. };
             let edge = if u < 0.06 || u > 0.94 { 0.8 } else { 0. };
-            let tire = if ((u - 0.32).abs() < 0.04 || (u - 0.68).abs() < 0.04) { 0.08 * n2(u * 20., v * 5.) } else { 0. };
+            let tire = if (u - 0.32).abs() < 0.04 || (u - 0.68).abs() < 0.04 { 0.08 * n2(u * 20., v * 5.) } else { 0. };
             let g = (base + line * 0.45 + edge * 0.2 - tire).clamp(0.2, 1.);
             Color::new(g, g, g * 0.96, 1.)
         });
@@ -536,13 +595,13 @@ impl World {
             let r = 0.82 + nse * 0.1 + grit;
             let g = 0.68 + nse * 0.08 + grit * 0.5;
             let b = 0.42 + nse * 0.06;
-            let rut = if ((u - 0.35).abs() < 0.05 || (u - 0.65).abs() < 0.05) { 0.12 } else { 0. };
+            let rut = if (u - 0.35).abs() < 0.05 || (u - 0.65).abs() < 0.05 { 0.12 } else { 0. };
             Color::new((r - rut).min(1.), (g - rut).min(1.), (b - rut * 0.5).min(1.), 1.)
         });
         let road_snow = tex(128, 128, |u, v| {
             let nse = ((u * 19. + v * 23.).sin() * 0.4 + (u * 47.).cos() * 0.2).abs();
             let spark = if n2(u * 50., v * 50.) > 0.94 { 0.25 } else { 0. };
-            let track = if ((u - 0.4).abs() < 0.06 || (u - 0.6).abs() < 0.06) { 0.1 * n2(u * 10., v * 8.) } else { 0. };
+            let track = if (u - 0.4).abs() < 0.06 || (u - 0.6).abs() < 0.06 { 0.1 * n2(u * 10., v * 8.) } else { 0. };
             let g = (0.88 + nse * 0.08 + spark - track).min(1.);
             Color::new(g, g, g * 1.02, 1.)
         });
@@ -572,14 +631,8 @@ impl World {
             let pebble = if n2(u * 18., v * 18.) > 0.85 { 0.15 } else { 0. };
             Color::new(0.75 + nse * 0.1 + pebble, 0.55 + nse * 0.08, 0.48 + nse * 0.06, 1.)
         });
-        let road_candy = tex(128, 128, |u, v| {
-            let nse = ((u * 21. + v * 15.).sin() * 0.5).abs();
-            let stripe = if ((u * 6.) as i32 % 2 == 0) { 0.12 } else { 0. };
-            let g = 0.7 + nse * 0.1;
-            Color::new(g + stripe, g * 0.55, g * 0.75, 1.)
-        });
         let road = match n {
-            0 => road_candy,
+            0 => load(include_bytes!("../assets/choco.png")),
             1 => road_coral,
             2 => road_neon.clone(),
             3 => road_snow,
@@ -608,6 +661,62 @@ impl World {
             },
             _ => road_asphalt,
         };
+        // --- Textures pour Ville de Nuit (immeubles + commerces) ---
+        let _night_facade = if n == 8 {
+            tex(128, 256, |u, v| {
+                let floor = (v * 8.0).floor() as i32;
+                let window = if (u * 4.0).fract() > 0.15 && (u * 4.0).fract() < 0.85 && (v * 8.0).fract() > 0.25 && (v * 8.0).fract() < 0.75 {
+                    if (floor + (u * 4.0).floor() as i32) % 3 != 0 { Color::new(1.0, 0.95, 0.7, 1.0) } else { Color::new(0.15, 0.2, 0.35, 1.0) }
+                } else { Color::new(0.25, 0.22, 0.2, 1.0) };
+                window
+            })
+        } else { white.clone() };
+        let shop_front = if n == 8 {
+            tex(128, 64, |u, v| {
+                if v > 0.65 { Color::new(0.9, 0.15, 0.2, 1.0) } // enseigne rouge
+                else if v > 0.55 { Color::new(0.95, 0.9, 0.6, 1.0) } // bandeau
+                else if u > 0.1 && u < 0.9 && v > 0.15 && v < 0.5 { Color::new(0.3, 0.45, 0.7, 1.0) } // vitrine
+                else { Color::new(0.35, 0.3, 0.28, 1.0) }
+            })
+        } else { white.clone() };
+        let _neon_sign = if n == 8 {
+            tex(64, 32, |u, v| {
+                let on = (u * 8.0).fract() < 0.7 && (v * 4.0).fract() < 0.8;
+                if on { Color::new(1.0, 0.2, 0.4, 1.0) } else { Color::new(0.1, 0.05, 0.1, 1.0) }
+            })
+        } else { white.clone() };
+        // Texture pyramides désert (grains + joints de blocs)
+        let pyramid_tex = if n == 5 {
+            tex(128, 128, |u, v| {
+                let grain = ((u * 40. + v * 30.).sin() * 0.5 + 0.5) * 0.15;
+                let block = if (u * 6.).fract() < 0.04 || (v * 8.).fract() < 0.04 { 0.12 } else { 0.0 };
+                let base = 0.78 + grain - block;
+                Color::new(base * 0.95, base * 0.78, base * 0.45, 1.0)
+            })
+        } else { white.clone() };
+        // Texture feuilles pour arbres corail
+        let leaf_tex = if n == 1 {
+            tex(64, 64, |u, v| {
+                let vein = if (u * 8.).fract() < 0.08 || (v * 6.).fract() < 0.06 { 0.15 } else { 0.0 };
+                let g = 0.25 + (u * v).sin().abs() * 0.2 - vein;
+                Color::new(0.15, g, 0.2, 1.0)
+            })
+        } else { white.clone() };
+        // Texture aiguilles / neige pour sapins (Pic Glacé et autres)
+        let needle_tex = tex(64, 64, |u, v| {
+            let needle = if (u * 12.).fract() < 0.15 { 0.2 } else { 0.0 };
+            let snow = if v > 0.7 { 0.4 } else { 0.0 };
+            let g = 0.18 + needle - snow * 0.1;
+            Color::new(0.7 + snow, 0.75 + snow, 0.8 + snow, 1.0)
+        });
+        // Texture bateau
+        let boat_tex = if n == 1 {
+            tex(64, 32, |u, v| {
+                if v > 0.6 { Color::new(0.9, 0.9, 0.95, 1.0) } // voile
+                else if u < 0.15 || u > 0.85 { Color::new(0.4, 0.25, 0.15, 1.0) } // coque
+                else { Color::new(0.2, 0.5, 0.8, 1.0) } // eau
+            })
+        } else { white.clone() };
         // Repeat + filtrage pour textures procedurales
         {
             let id = road.raw_miniquad_id();
@@ -616,25 +725,41 @@ impl World {
             gl.quad_context.texture_set_filter(id, FilterMode::Linear, MipmapFilterMode::Linear);
         }
         // Accotements : planches sur le ponton, asphalte en ville de nuit, sable ailleurs
-        let verge = match n { 7 => planks.clone(), 8 => road.clone(), _ => sand.clone() };
-        let curb = tex(4, 16, |_, v| if (v * 8.) as usize % 2 == 0 { rgb(0xe8202c) } else { rgb(0xf8f6f0) });
+        let verge = match n { 0 => load(include_bytes!("../assets/cream.png")), 7 => planks.clone(), 8 => road.clone(), _ => sand.clone() };
+        let _curb = tex(4, 16, |_, v| if (v * 8.) as usize % 2 == 0 { rgb(0xe8202c) } else { rgb(0xf8f6f0) });
         let check = tex(64, 8, |u, v| if ((u * 16.) as i32 + (v * 2.) as i32) % 2 == 0 { WHITE } else { BLACK });
         let prop = tex(64, 64, |u, v| if (u * 64.) as i32 % 16 < 9 && (v * 64.) as i32 % 8 < 4 { rgb(0xffd870) } else { rgb(0x2a2e4a) });
-        let mut w = World { p, meshes: vec![], mat: material(fog), sky, zones: vec![(80., 0., 0), (175., -3., 0), (245., 3., 0), (30., 3., 1), (150., -3., 1), (225., 0., 1)] };
+        let mut w = World { p, meshes: vec![], mat: material(fog), sky, back: vec![], water: vec![], fish: vec![], bubble: vec![], zones: vec![(80., 0., 0), (175., -3., 0), (245., 3., 0), (30., 3., 1), (150., -3., 1), (225., 0., 1)] };
+        if n == 1 {
+            for i in 0..N { w.p[i].y = dive(i as f32); }
+            w.zones.retain(|z| z.0 < 100. || z.0 > 192.);
+        }
         if n == 7 { w.zones.extend([(45., -3., 2), (112., 2., 2), (190., 3., 2), (285., -2., 2)]); }
-        let mut g = mesh(&grass);
-        for x in -12..12 { for z in -12..12 {
-            let (x, z) = (x as f32 * 60., z as f32 * 60.);
-            quad(&mut g, [vec3(x, -0.15, z), vec3(x + 60., -0.15, z), vec3(x + 60., -0.15, z + 60.), vec3(x, -0.15, z + 60.)], soil);
-        }}
-        for v in &mut g.vertices { v.uv *= 5.; if n == 7 { v.normal.w = 0.75; } }
-        w.meshes.push(g);
+        if n != 9 { // Rainbow Road : pas de plan de sol (espace)
+            if n == 1 {
+            seaside(&mut w);
+        } else if n == 0 {
+            candy::land(&mut w);
+        } else {
+            let mut g = mesh(&grass);
+            for x in -12..12 { for z in -12..12 {
+                let (x, z) = (x as f32 * 60., z as f32 * 60.);
+                quad(&mut g, [vec3(x, -0.15, z), vec3(x + 60., -0.15, z), vec3(x + 60., -0.15, z + 60.), vec3(x, -0.15, z + 60.)], soil);
+            }}
+            for v in &mut g.vertices { v.uv *= 5.; if n == 7 { v.normal.w = 0.75; } }
+            w.meshes.push(g);
+        }
+        }
+        // Prairie Bonbon : muret en gaufrette, sans grillage pour dégager la vue
+        let wall = if n == 0 { load(include_bytes!("../assets/wafer.png")) } else { ads.clone() };
+        let mut extra_meshes: Vec<Mesh> = vec![];
         for chunk in 0..10 {
-            let (mut r, mut c, mut d, mut t, mut s) = (mesh(&road), mesh(&white), mesh(&ads), mesh(if n == 2 || n == 6 || n == 8 { &prop } else { &white }), mesh(&crowd));
+            let (mut r, mut c, mut d, mut t, mut s) = (mesh(&road), mesh(&white), mesh(&wall), mesh(if n == 2 || n == 6 || n == 8 { &prop } else { &white }), mesh(&fans));
             let (mut o, mut q) = (mesh(&white), mesh(&garage));
             let (mut gv, mut fe) = (mesh(&verge), mesh(&fence));
             for i in chunk * 30..chunk * 30 + 30 {
                 let j = i + 1;
+                let stand = stands(i);
                 let strip = |m: &mut Mesh, x0: f32, x1: f32, y: f32| quad(m, [w.edge(i, x0, y), w.edge(i, x1, y), w.edge(j, x1, y), w.edge(j, x0, y)], WHITE);
                 // Piste élargie (±9.5) + UV tileable le long du circuit
                 {
@@ -650,7 +775,7 @@ impl World {
                         r.vertices[k + 3].uv = vec2(0., v1);
                         // Rainbow Road: piste emissive
                         if n == 9 {
-                            for v in &mut r.vertices[k..k+4] { v.normal.w = 2.5; }
+                            for v in &mut r.vertices[k..k+4] { v.normal.w = 3.0; }
                         }
                     }
                 }
@@ -663,7 +788,7 @@ impl World {
                     strip(&mut o, -9.3, -8.85, 0.03);
                     strip(&mut o, 8.85, 9.3, 0.03);
                     for v in &mut o.vertices[k0..] { v.color = glow.into(); v.normal.w = 3.; }
-                    if i % 2 == 0 {
+                    if i % 5 == 0 {
                         let k1 = o.vertices.len();
                         let a = w.edge(i, -9.0, 0.025).lerp(w.edge(j, -9.0, 0.025), 0.42);
                         let b = w.edge(i, 9.0, 0.025).lerp(w.edge(j, 9.0, 0.025), 0.42);
@@ -677,7 +802,7 @@ impl World {
                 let kerb_h = 0.28;
                 let red = rgb(0xe8202c);
                 let white_k = rgb(0xf8f6f0);
-                for side in [-1.0f32, 1.0] {
+                for side in [-1.0f32, 1.0].into_iter().filter(|_| n != 0) {
                     let (x_in, x_out) = if side < 0. { (-11.0, -9.5) } else { (9.5, 11.0) };
                     let col_a = if (i / 2) % 2 == 0 { red } else { white_k };
                     let col_b = if (i / 2) % 2 == 0 { white_k } else { red };
@@ -712,7 +837,7 @@ impl World {
                     let dark = rgb(0x1a237e);
                     let yel = rgb(0xffea00);
                     // Murs lateraux hauts type tunnel tech
-                    for side in [-1.0f32, 1.0] {
+                    for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                         let x0 = side * 12.0;
                         let x1 = side * 16.5;
                         // Panneau mural principal
@@ -733,11 +858,11 @@ impl World {
                         ], neon_col);
                         for v in &mut o.vertices[kn..] { v.normal.w = 3.; }
                         // Hexagones / losanges lumineux sur le mur
-                        if i % 2 == 0 {
+                        if i % 5 == 0 {
                             for row in 0..3 {
                                 let y = 1.2 + row as f32 * 2.0;
                                 let cx = side * 12.05;
-                                let mid_i = i as f32 + 0.5;
+                                let _mid_i = i as f32 + 0.5;
                                 let cpos = w.edge(i, cx, y).lerp(w.edge(j, cx, y), 0.5);
                                 let tdir = (w.edge(j, cx, y) - w.edge(i, cx, y)).normalize_or_zero();
                                 let up = vec3(0., 1., 0.);
@@ -766,12 +891,12 @@ impl World {
                         ], dim(dark, 0.7));
                     }
                     // Arche / portique au-dessus de la piste (tous les 4 segments)
-                    if i % 4 == 0 {
+                    if i % 5 == 0 {
                         let arch_col = if (i / 4) % 2 == 0 { cyan } else { pink };
                         // Piliers
                         for side in [-1.0f32, 1.0] {
-                            tube(&mut o, w.edge(i, side * 11.5, 0.), w.edge(i, side * 11.5, 9.5), 0.22, 0.22, metal);
-                            tube(&mut o, w.edge(i, side * 11.5, 0.), w.edge(i, side * 11.5, 9.5), 0.12, 0.12, arch_col);
+                            tube(&mut o, w.edge(i, side * 10.8, 0.), w.edge(i, side * 10.8, 9.5), 0.22, 0.22, metal);
+                            tube(&mut o, w.edge(i, side * 10.8, 0.), w.edge(i, side * 10.8, 9.5), 0.12, 0.12, arch_col);
                         }
                         // Traverse superieure
                         tube(&mut o, w.edge(i, -11.5, 9.5), w.edge(i, 11.5, 9.5), 0.28, 0.28, metal);
@@ -802,7 +927,7 @@ impl World {
                         }
                     }
                     // Plafond partiel / poutres transversales
-                    if i % 3 == 1 {
+                    if i % 4 == 1 {
                         for x in [-6.0f32, 0.0, 6.0] {
                             tube(&mut o, w.edge(i, x - 0.8, 11.0), w.edge(j, x + 0.8, 11.0), 0.15, 0.15, metal);
                         }
@@ -813,7 +938,7 @@ impl World {
                     }
                     // Modules lateraux type cabines / hangars
                     if i % 5 == 2 {
-                        for side in [-1.0f32, 1.0] {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                             let base = w.edge(i, side * 14.0, 0.);
                             let h = 5.5;
                             let wbox = 2.2;
@@ -836,7 +961,7 @@ impl World {
                         }
                     }
                 }
-                if i % 3 == 0 {
+                if i % 4 == 0 {
                     let cv = w.frame(i as f32).4;
                     if cv.abs() > 0.009 {
                         let at = w.edge(i, -cv.signum() * 13.5, 0.);
@@ -844,16 +969,16 @@ impl World {
                     }
                 }
                 // Décors supplémentaires : piles de pneus et balises
-                if i % 5 == 2 {
+                if i % 5 == 2 && n != 0 {
                     for side in [-1.0f32, 1.0] {
-                        let base = w.edge(i, side * 13.2, 0.);
+                        let base = w.edge(i, side * 10.5, 0.);
                         for k in 0..3 {
                             let y = 0.25 + k as f32 * 0.45;
                             tube(&mut o, base + vec3(0., y - 0.2, 0.), base + vec3(0., y + 0.2, 0.), 0.55, 0.55, if k % 2 == 0 { rgb(0x222228) } else { rgb(0xe8202c) });
                         }
                     }
                 }
-                if i % 7 == 3 {
+                if i % 7 == 3 && n != 0 {
                     for side in [-1.0f32, 1.0] {
                         let p0 = w.edge(i, side * 12.8, 0.);
                         let p1 = w.edge(i, side * 12.8, 2.4);
@@ -862,8 +987,8 @@ impl World {
                     }
                 }
                 // Panneaux pub / panneaux de signalisation (tous circuits)
-                if i % 9 == 1 {
-                    for side in [-1.0f32, 1.0] {
+                if i % 9 == 1 && n != 0 {
+                    for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                         let base = w.edge(i, side * 14.5, 0.);
                         tube(&mut o, base, base + vec3(0., 4.5, 0.), 0.1, 0.1, rgb(0x78909c));
                         let col = [rgb(0xff5252), rgb(0x40c4ff), rgb(0x69f0ae), rgb(0xffd740), rgb(0xe040fb)][(i / 9) % 5];
@@ -879,30 +1004,24 @@ impl World {
                     }
                 }
                 // Decors proches piste (circuits nature)
-                if (n == 0 || n == 1 || n == 3 || n == 4 || n == 5 || n == 7) && i % 2 == 0 {
+                if ((n == 1 || n == 3 || n == 4 || n == 5) && i % 4 == 0) || (n == 7 && i % 8 == 0) {
                     for side in [-1.0f32, 1.0] {
                         let base = w.edge(i, side * (12.5 + (i % 3) as f32 * 0.8), 0.);
                         match n {
-                            0 => {
-                                let col = rgb([0xff4081, 0xffeb3b, 0x7c4dff, 0x69f0ae, 0xff6e40][(i as usize + (side > 0.) as usize) % 5]);
-                                tube(&mut o, base, base + vec3(0., 0.7, 0.), 0.05, 0.05, rgb(0x2e7d32));
-                                ball(&mut o, base + vec3(0., 0.85, 0.), Vec3::splat(0.22), col);
-                                ball(&mut o, base + vec3(side * 0.6, 0.4, 0.3), Vec3::splat(0.35), rgb(0x66bb6a));
-                            }
                             1 => {
                                 ball(&mut o, base + vec3(0., 0.25, 0.), vec3(0.5, 0.3, 0.4), rgb(0xbcaaa4));
-                                if i % 4 == 0 { ball(&mut o, base + vec3(0.4, 0.15, 0.2), vec3(0.25, 0.12, 0.2), rgb(0xffccbc)); }
+                                if i % 5 == 0 { ball(&mut o, base + vec3(0.4, 0.15, 0.2), vec3(0.25, 0.12, 0.2), rgb(0xffccbc)); }
                             }
                             3 => {
                                 ball(&mut o, base + vec3(0., 0.4, 0.), vec3(0.9, 0.5, 0.7), WHITE);
-                                if i % 4 == 0 {
+                                if i % 5 == 0 {
                                     cone(&mut o, base + vec3(side * 0.8, 0., 0.3), [0.5, 0.1, 0., 1.8], 5, rgb(0x1b5e20));
                                     cone(&mut o, base + vec3(side * 0.8, 0., 0.3), [0.25, 0., 1.0, 1.85], 5, WHITE);
                                 }
                             }
                             4 => {
                                 ball(&mut o, base + vec3(0., 0.35, 0.), vec3(0.7, 0.45, 0.55), rgb(0x3e2723));
-                                if i % 3 == 0 { ball(&mut o, base + vec3(0., 0.55, 0.), Vec3::splat(0.18), rgb(0xff6d00)); }
+                                if i % 4 == 0 { ball(&mut o, base + vec3(0., 0.55, 0.), Vec3::splat(0.18), rgb(0xff6d00)); }
                             }
                             5 => {
                                 ball(&mut o, base + vec3(0., 0.3, 0.), vec3(1.0, 0.4, 0.8), rgb(0xe8c87a));
@@ -917,7 +1036,7 @@ impl World {
                     }
                 }
                 // Barriers basses supplementaires
-                if i % 4 == 0 {
+                if i % 5 == 0 && n != 0 {
                     for side in [-1.0f32, 1.0] {
                         let a = w.edge(i, side * 12.2, 0.3);
                         let b2 = w.edge(i + 1, side * 12.2, 0.3);
@@ -927,7 +1046,7 @@ impl World {
                 }
                 // === VILLES DENSES : Galaxie Neon (2), Cite Futuriste (6), Ville de Nuit (8) ===
                 if (n == 2 || n == 6 || n == 8) && i % 2 == 0 {
-                    for side in [-1.0f32, 1.0] {
+                    for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                         let dist = 18. + (i % 5) as f32 * 3.5;
                         let at = w.edge(i, side * dist, 0.);
                         if w.p.iter().any(|q| q.distance(at) < 12.) { continue; }
@@ -982,7 +1101,7 @@ impl World {
                         tube(&mut t, at + vec3(0., top_y, 0.), at + vec3(0., top_y + 2.2 + (i % 3) as f32, 0.), 0.08, 0.04, rgb(0xb0bec5));
                         ball(&mut t, at + vec3(0., top_y + 2.4 + (i % 3) as f32, 0.), Vec3::splat(0.22), neon);
                         // Petit batiment secondaire plus proche
-                        if i % 4 == 0 {
+                        if i % 5 == 0 {
                             let at2 = w.edge(i, side * (dist - 5.), 0.);
                             let h2 = 4. + (i % 3) as f32 * 2.;
                             let w2 = 1.3;
@@ -996,7 +1115,7 @@ impl World {
                         }
                     }
                     // Mobilier urbain : lampadaires doubles
-                    if i % 3 == 0 {
+                    if i % 4 == 0 {
                         for side in [-1.0f32, 1.0] {
                             let base = w.edge(i, side * 13.0, 0.);
                             tube(&mut o, base, base + vec3(0., 5.5, 0.), 0.1, 0.08, rgb(0x607d8b));
@@ -1019,27 +1138,37 @@ impl World {
                     let sand_d = rgb(0xc4a35a);
                     let stone = rgb(0xbcaaa4);
                     let stone_d = rgb(0x8d6e63);
-                    // Pyramides au loin
-                    if i % 7 == 0 {
-                        for side in [-1.0f32, 1.0] {
+                    // Pyramides texturées (rares)
+                    if i % 18 == 0 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                             let base = w.edge(i, side * (28. + (i % 5) as f32 * 4.), 0.);
                             let h = 12. + (i % 4) as f32 * 3.;
                             let half = h * 0.55;
-                            // 4 faces pyramide
                             let apex = base + vec3(0., h, 0.);
                             let c0 = base + vec3(-half, 0., -half);
                             let c1 = base + vec3(half, 0., -half);
                             let c2 = base + vec3(half, 0., half);
                             let c3 = base + vec3(-half, 0., half);
-                            tri(&mut t, apex, c0, c1, sand_c);
-                            tri(&mut t, apex, c1, c2, sand_d);
-                            tri(&mut t, apex, c2, c3, sand_c);
-                            tri(&mut t, apex, c3, c0, stone_d);
+                            let mut pyr = mesh(&pyramid_tex);
+                            // 4 faces avec UV
+                            let faces = [(apex, c0, c1), (apex, c1, c2), (apex, c2, c3), (apex, c3, c0)];
+                            for (a, b, c) in faces {
+                                let k = pyr.vertices.len();
+                                tri(&mut pyr, a, b, c, WHITE);
+                                if pyr.vertices.len() >= k + 4 {
+                                    pyr.vertices[k].uv = vec2(0.5, 0.);
+                                    pyr.vertices[k+1].uv = vec2(0., 1.);
+                                    pyr.vertices[k+2].uv = vec2(1., 1.);
+                                    pyr.vertices[k+3].uv = vec2(1., 1.);
+                                    for v in &mut pyr.vertices[k..] { v.normal.w = 2.6; }
+                                }
+                            }
+                            w.meshes.push(pyr);
                         }
                     }
                     // Rochers / mesas
-                    if i % 3 == 0 {
-                        for side in [-1.0f32, 1.0] {
+                    if i % 4 == 0 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                             let base = w.edge(i, side * (16. + (i % 4) as f32 * 2.), 0.);
                             let h = 3. + (i % 5) as f32 * 1.2;
                             let r0 = 2.0 + (i % 3) as f32 * 0.5;
@@ -1051,8 +1180,8 @@ impl World {
                         }
                     }
                     // Dunes basses le long de la piste
-                    if i % 2 == 0 {
-                        for side in [-1.0f32, 1.0] {
+                    if i % 5 == 0 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                             let a = w.edge(i, side * 13.5, 0.);
                             let b2 = w.edge(j, side * 13.5, 0.);
                             let mid = a.lerp(b2, 0.5) + vec3(0., 1.2, 0.);
@@ -1060,16 +1189,45 @@ impl World {
                             tri(&mut t, a + vec3(side * 2., 0., 0.), b2 + vec3(side * 2., 0., 0.), mid + vec3(side * 1.5, 0.3, 0.), sand_d);
                         }
                     }
+                    // Dunes plus nombreuses et plus hautes
+                    if i % 5 == 0 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
+                            let a = w.edge(i, side * 15.0, 0.);
+                            let b2 = w.edge(j, side * 15.0, 0.);
+                            let mid = a.lerp(b2, 0.5) + vec3(0., 2.2 + (i % 3) as f32 * 0.4, 0.);
+                            tri(&mut t, a, b2, mid, sand_c);
+                            tri(&mut t, a + vec3(side * 3.5, 0., 0.), b2 + vec3(side * 3.5, 0., 0.), mid + vec3(side * 2.0, 0.5, 0.), sand_d);
+                        }
+                    }
+                    // Palmiers
+                    if i % 4 == 1 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
+                            let base = w.edge(i, side * 14.0, 0.);
+                            // Tronc
+                            tube(&mut o, base, base + vec3(0., 4.5, 0.), 0.22, 0.16, rgb(0x8d6e63));
+                            // Feuillage (plusieurs boules)
+                            let top = base + vec3(0., 4.8, 0.);
+                            ball(&mut o, top, vec3(1.4, 0.6, 1.4), rgb(0x2e7d32));
+                            ball(&mut o, top + vec3(0.8, 0.3, 0.5), vec3(1.0, 0.45, 1.0), rgb(0x388e3c));
+                            ball(&mut o, top + vec3(-0.7, 0.2, -0.4), vec3(0.9, 0.4, 0.9), rgb(0x43a047));
+                            // Noix de coco
+                            if i % 8 == 1 {
+                                ball(&mut o, top + vec3(0.3, -0.2, 0.2), Vec3::splat(0.18), rgb(0x5d4037));
+                                ball(&mut o, top + vec3(-0.2, -0.15, -0.3), Vec3::splat(0.15), rgb(0x6d4c41));
+                            }
+                        }
+                    }
+
                     // Os / totems desert
-                    if i % 11 == 3 {
-                        let base = w.edge(i, if i % 2 == 0 { -15. } else { 15. }, 0.);
+                    if i % 11 == 3 && !(stand && i % 5 == 0) {
+                        let base = w.edge(i, if i % 5 == 0 { -15. } else { 15. }, 0.);
                         tube(&mut o, base, base + vec3(0., 4.5, 0.), 0.2, 0.15, stone);
                         ball(&mut o, base + vec3(0., 5.0, 0.), vec3(0.8, 0.5, 0.6), WHITE);
                         tube(&mut o, base + vec3(-0.9, 5.0, 0.), base + vec3(0.9, 5.0, 0.), 0.12, 0.12, WHITE);
                     }
                     // Cactus
                     if i % 6 == 2 {
-                        for side in [-1.0f32, 1.0] {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                             let base = w.edge(i, side * 14.5, 0.);
                             let green = rgb(0x6b8e3a);
                             tube(&mut t, base, base + vec3(0., 3.2, 0.), 0.25, 0.22, green);
@@ -1088,11 +1246,11 @@ impl World {
                     let pink_f = rgb(0xf48fb1);
                     let yel_f = rgb(0xffeb3b);
                     let orange_f = rgb(0xff9800);
-                    let red_f = rgb(0xe53935);
+                    let red_f = rgb(0xff1744);
                     let white_f = rgb(0xfafafa);
                     // Facades immeubles type rue europeenne
-                    if i % 2 == 0 {
-                        for side in [-1.0f32, 1.0] {
+                    if i % 5 == 0 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
                             let base = w.edge(i, side * 15.5, 0.);
                             let floors = 3 + (i / 2) % 3;
                             let bw = 2.8 + (i % 3) as f32 * 0.4;
@@ -1129,7 +1287,7 @@ impl World {
                         }
                     }
                     // Jardinières de tulipes le long de la piste
-                    if i % 2 == 1 {
+                    if i % 4 == 0 {
                         for side in [-1.0f32, 1.0] {
                             let pot = w.edge(i, side * 12.0, 0.);
                             // Bac
@@ -1171,6 +1329,73 @@ impl World {
                             let fc = [pink_f, yel_f, orange_f, red_f][k % 4];
                             ball(&mut o, w.edge(i, x, 8.0), Vec3::splat(0.28), fc);
                         }
+
+
+                    // Boutique avec texture de vitrine (tous les 6 segments)
+                    if i % 5 == 0 {
+                        let mut shop_mesh = mesh(&shop_front);
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
+                            let sp = w.edge(i, side * 10.8, 0.);
+                            let k = shop_mesh.vertices.len();
+                            quad(&mut shop_mesh, [
+                                sp + vec3(-3.5, 0.0, -1.5),
+                                sp + vec3( 3.5, 0.0, -1.5),
+                                sp + vec3( 3.5, 4.2, -1.5),
+                                sp + vec3(-3.5, 4.2, -1.5),
+                            ], WHITE);
+                            if shop_mesh.vertices.len() >= k + 4 {
+                                shop_mesh.vertices[k].uv = vec2(0., 1.);
+                                shop_mesh.vertices[k+1].uv = vec2(1., 1.);
+                                shop_mesh.vertices[k+2].uv = vec2(1., 0.);
+                                shop_mesh.vertices[k+3].uv = vec2(0., 0.);
+                                for v in &mut shop_mesh.vertices[k..] { v.normal.w = 2.8; }
+                            }
+                        }
+                        w.meshes.push(shop_mesh);
+                    }
+                    // === Commerces / boutiques le long de la piste (Ville de Nuit) ===
+                    if i % 4 == 0 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
+                            let shop_pos = w.edge(i, side * 10.5, 0.);
+                            let sw = 3.2;
+                            let sh = 3.5;
+                            // Structure boutique (utilise shop_front texture via nouveau mesh plus bas, ici version coloree enrichie)
+                            // Facade principale
+                            quad(&mut t, [shop_pos + vec3(-sw, 0., -sw*0.4), shop_pos + vec3(sw, 0., -sw*0.4), shop_pos + vec3(sw, sh, -sw*0.4), shop_pos + vec3(-sw, sh, -sw*0.4)], rgb(0x3e2723));
+                            // Vitrine
+                            quad(&mut t, [shop_pos + vec3(-sw*0.7, 0.4, -sw*0.4-0.02), shop_pos + vec3(sw*0.7, 0.4, -sw*0.4-0.02), shop_pos + vec3(sw*0.7, sh*0.65, -sw*0.4-0.02), shop_pos + vec3(-sw*0.7, sh*0.65, -sw*0.4-0.02)], rgb(0x29b6f6));
+                            // Enseigne
+                            quad(&mut t, [shop_pos + vec3(-sw*0.8, sh*0.72, -sw*0.4-0.05), shop_pos + vec3(sw*0.8, sh*0.72, -sw*0.4-0.05), shop_pos + vec3(sw*0.8, sh*0.95, -sw*0.4-0.05), shop_pos + vec3(-sw*0.8, sh*0.95, -sw*0.4-0.05)], rgb(0xff1744));
+                            // Auvent
+                            quad(&mut o, [shop_pos + vec3(-sw*1.1, sh*0.7, -sw*0.4), shop_pos + vec3(sw*1.1, sh*0.7, -sw*0.4), shop_pos + vec3(sw*1.1, sh*0.7, -sw*0.4-1.2), shop_pos + vec3(-sw*1.1, sh*0.7, -sw*0.4-1.2)], rgb(0xd32f2f));
+                            // Porte
+                            quad(&mut t, [shop_pos + vec3(-0.4, 0., -sw*0.4-0.03), shop_pos + vec3(0.4, 0., -sw*0.4-0.03), shop_pos + vec3(0.4, 1.8, -sw*0.4-0.03), shop_pos + vec3(-0.4, 1.8, -sw*0.4-0.03)], rgb(0x5d4037));
+                        }
+                    }
+                    // Immeubles plus hauts en arriere-plan avec plus de details
+                    if i % 4 == 1 {
+                        for side in [-1.0f32, 1.0].into_iter().filter(|&side| !(stand && side < 0.)) {
+                            let bpos = w.edge(i, side * 22.0, 0.);
+                            if w.p.iter().any(|q| q.distance(bpos) < 10.) { continue; }
+                            let floors = 6 + (i % 5);
+                            let bw = 2.2;
+                            let body = rgb(0x263238);
+                            for f in 0..floors {
+                                let y0 = f as f32 * 3.5;
+                                let y1 = y0 + 3.3;
+                                quad(&mut t, [bpos + vec3(-bw, y0, -bw), bpos + vec3(bw, y0, -bw), bpos + vec3(bw, y1, -bw), bpos + vec3(-bw, y1, -bw)], body);
+                                // Fenetres illuminees
+                                for wx in 0..2 {
+                                    let fx = -bw * 0.4 + wx as f32 * bw * 0.6;
+                                    let lit = if (i + f + wx) % 4 != 0 { rgb(0xfff176) } else { rgb(0x1a237e) };
+                                    quad(&mut t, [bpos + vec3(fx, y0 + 0.6, -bw - 0.04), bpos + vec3(fx + 0.5, y0 + 0.6, -bw - 0.04), bpos + vec3(fx + 0.5, y0 + 2.4, -bw - 0.04), bpos + vec3(fx, y0 + 2.4, -bw - 0.04)], lit);
+                                }
+                            }
+                            // Toit
+                            let top = floors as f32 * 3.5;
+                            quad(&mut t, [bpos + vec3(-bw-0.2, top, -bw-0.2), bpos + vec3(bw+0.2, top, -bw-0.2), bpos + vec3(bw+0.2, top, bw+0.2), bpos + vec3(-bw-0.2, top, bw+0.2)], rgb(0x37474f));
+                        }
+                    }
                     }
                 }
                 // Galaxie Neon + Ville de Nuit : structures overhead
@@ -1211,52 +1436,57 @@ impl World {
                         for v in &mut o.vertices[k..] { v.normal.w = -2.; }
                     }
                 }
-                if i % 75 == 40 {
+                if i % 75 == 40 && n != 0 {
                     quad(&mut d, [w.edge(i, -15.5, 6.5), w.edge(i, 15.5, 6.5), w.edge(i, 15.5, 8.8), w.edge(i, -15.5, 8.8)], WHITE);
                     for x in [-15.5, 15.] { quad(&mut o, [w.edge(i, x, 0.), w.edge(i, x + 0.5 * x.signum(), 0.), w.edge(i, x + 0.5 * x.signum(), 8.8), w.edge(i, x, 8.8)], rgb(0x8a8a94)); }
                 }
                 let band = |m: &mut Mesh, x0: f32, y0: f32, x1: f32, y1: f32, col: Color| quad(m, [w.edge(i, x0, y0), w.edge(j, x0, y0), w.edge(j, x1, y1), w.edge(i, x1, y1)], col);
-                for x in [-15.5, 15.5] { quad(&mut d, [w.edge(i, x, 0.), w.edge(j, x, 0.), w.edge(j, x, 1.7), w.edge(i, x, 1.7)], WHITE); quad(&mut fe, [w.edge(i, x, 1.7), w.edge(j, x, 1.7), w.edge(j, x, 3.8), w.edge(i, x, 3.8)], WHITE); }
-                let stand = i < 16 || i > N - 16 || (96..112).contains(&i) || (196..212).contains(&i);
+                for x in [-15.5, 15.5] { let top = if n == 0 { 1.05 } else { 1.7 }; quad(&mut d, [w.edge(i, x, 0.), w.edge(j, x, 0.), w.edge(j, x, top), w.edge(i, x, top)], WHITE); if n != 0 { quad(&mut fe, [w.edge(i, x, 1.7), w.edge(j, x, 1.7), w.edge(j, x, 3.8), w.edge(i, x, 3.8)], WHITE); } }
                 for side in [-1.0f32, 1.0] {
                     if stand {
-                        if side != 0. {
+                        if side < 0. {
+                            let seats = if n == 0 { [0xff7fb6, 0x7fdcc4, 0xffd36b, 0xb99bf5] } else { [0x2f62b8, 0xc23b4a, 0xd9982c, 0x2f8f58] };
                             for k in 0..6 {
                                 let (x, y) = (-15. - k as f32 * 1.8, 0.8 + k as f32 * 1.5);
-                                band(&mut s, x, y, x - 0.6, y + 1.2, WHITE);
-                                band(&mut o, x - 0.6, y + 1.2, x - 1.8, y + 1.5, rgb(0x8a8a92));
+                                band(&mut o, x, y, x - 0.6, y + 1.2, rgb(seats[(i / 4) % 4]));
+                                band(&mut o, x - 0.6, y + 1.2, x - 1.8, y + 1.5, rgb(if n == 0 { 0xffd6ea } else { 0x8a8a92 }));
+                                for c in 0..5 {
+                                    let seed = (i * 131 + k * 29 + c * 7 + 1) as f32;
+                                    let h = |m: f32| ((seed * m).sin() * 43758.547).fract().abs();
+                                    if h(12.9898) > 0.94 { continue; } // quelques places libres
+                                    let f = (c as f32 + 0.3 + h(78.233) * 0.4) / 5.;
+                                    let at = w.edge(i, x - 1.15, y + 1.3).lerp(w.edge(j, x - 1.15, y + 1.3), f);
+                                    spectator(&mut s, at, 1.75 + h(3.71) * 0.3, (h(39.425) * 8.) as usize, h(5.317) > 0.5, i as f32 + f);
+                                }
                             }
-                            band(&mut o, -25.8, 0., -25.8, 13., rgb(0x5a5a66));
-                            band(&mut o, -18., 13., -27., 14.5, if i % 2 == 0 { rgb(0xd62828) } else { WHITE });
-                            if i % 2 == 0 { quad(&mut o, [w.edge(i, -18., 0.), w.edge(i, -18.4, 0.), w.edge(i, -18.4, 13.), w.edge(i, -18., 13.)], WHITE); }
-                        } else {
-                            band(&mut o, 12.6, 0.01, 18., 0.01, rgb(0x777780));
-                            band(&mut q, 18., 0., 18., 5., [rgb(0xff6666), rgb(0x66aaff), rgb(0xffbb55), rgb(0x66eecc)][i / 2 % 4]);
-                            band(&mut s, 18., 5., 19., 8., rgb(0xaaddff));
-                            band(&mut o, 16.5, 8., 28., 9., WHITE);
+                            band(&mut o, -25.8, 0., -25.8, 13., rgb(if n == 0 { 0xffa6d0 } else { 0x5a5a66 }));
+                            band(&mut o, -18., 13., -27., 14.5, if i % 5 == 0 { rgb(0xd62828) } else { WHITE });
+                            if i % 5 == 0 { quad(&mut o, [w.edge(i, -18., 0.), w.edge(i, -18.4, 0.), w.edge(i, -18.4, 13.), w.edge(i, -18., 13.)], WHITE); }
                         }
-                    } else if i % 3 == 0 {
+                    } else if i % 4 == 0 {
                         let at = w.edge(i, side * rnd(16., 42.), 0.);
                         let h = rnd(7., 16.);
+                        if n == 1 && i > 104 && i < 190 { continue; }
                         if w.p.iter().any(|q| q.distance(at) < 14.) { continue; }
                         let tint = rgb([0xff3b6b, 0xffb400, 0x22d3ee, 0x8b5cf6, 0x34d058][(i / 3) % 5]);
                         let top = at + vec3(0., h * 0.8, 0.);
                         match n {
-                            // 0 prairie / collines : arbres + buissons
-                            0 => {
-                                cone(&mut t, at, [0.35, 0.3, 0., h * 0.65], 7, rgb(0x6d4c41));
-                                ball(&mut t, top, Vec3::splat(h * 0.32), tint);
-                                ball(&mut t, top + vec3(h * 0.15, -h * 0.1, h * 0.1), Vec3::splat(h * 0.2), dim(tint, 0.85));
-                            }
-                            // 1 forêt
+                            // 0 prairie bonbon : voir candy.rs
+                            0 => {}
+                            // 1 plage corail : arbres texturés + mer
                             1 => {
-                                cone(&mut t, at, [0.55, 0.28, 0., h * 0.75], 6, rgb(0x5d4037));
-                                for k in 0..7 {
-                                    let a = k as f32 * 0.9;
-                                    let (d, e) = (vec3(a.cos(), 0., a.sin()) * h * 0.48 - vec3(0., h * 0.12, 0.), vec3(-a.sin(), 0., a.cos()));
-                                    quad(&mut t, [top - e * 0.28, top + e * 0.28, top + d + e, top + d - e], rgb(0x2e7d32));
+                                // Tronc
+                                tube(&mut o, at, at + vec3(0., h * 0.6, 0.), 0.2, 0.15, rgb(0x8d6e63));
+                                // Feuillage texturé
+                                let mut leaves = mesh(&leaf_tex);
+                                let center = at + vec3(0., h * 0.85, 0.);
+                                ball(&mut leaves, center, vec3(h * 0.45, h * 0.25, h * 0.45), WHITE);
+                                for v in &mut leaves.vertices {
+                                    let nrm = (v.position - center).normalize();
+                                    v.uv = vec2(nrm.x * 0.5 + 0.5, nrm.z * 0.5 + 0.5);
+                                    v.normal.w = 2.5;
                                 }
-                                ball(&mut t, top + vec3(0., h * 0.15, 0.), Vec3::splat(h * 0.18), rgb(0x43a047));
+                                extra_meshes.push(leaves);
                             }
                             // 2 ville / urbain : immeubles + lampadaires
                             2 => {
@@ -1293,15 +1523,22 @@ impl World {
                                 // Antenne
                                 tube(&mut t, at + vec3(0., floors * 2.8, 0.), at + vec3(0., floors * 2.8 + 2.5, 0.), 0.08, 0.04, rgb(0x90a4ae));
                             }
-                            // 3 Pic Glace : sapins enneiges, rochers, cristaux
+                            // 3 Pic Glace : sapins enneiges texturés
                             3 => {
                                 if (i / 3) % 2 == 0 {
-                                    // Sapin enneige (3 etages)
+                                    // Sapin texturé
+                                    let mut fir = mesh(&needle_tex);
                                     for (r0, y0, y1) in [(2.8, 0.3, h * 0.45), (2.0, h * 0.3, h * 0.7), (1.3, h * 0.55, h * 0.95)] {
-                                        cone(&mut t, at, [r0, 0.15, y0, y1], 8, rgb(0x1b5e20));
-                                        cone(&mut t, at, [r0 * 0.5, 0., y0 + (y1 - y0) * 0.55, y1 + 0.08], 8, WHITE);
+                                        cone(&mut fir, at, [r0, 0.15, y0, y1], 8, WHITE);
                                     }
-                                    tube(&mut t, at, at + vec3(0., h * 0.25, 0.), 0.25, 0.2, rgb(0x5d4037));
+                                    for v in &mut fir.vertices {
+                                        v.uv = vec2(v.position.x * 0.3 + 0.5, v.position.y * 0.2);
+                                        v.normal.w = 2.4;
+                                    }
+                                    extra_meshes.push(fir);
+                                    tube(&mut o, at, at + vec3(0., h * 0.25, 0.), 0.25, 0.2, rgb(0x5d4037));
+                                    // Neige sur le sommet
+                                    ball(&mut o, at + vec3(0., h * 0.95, 0.), Vec3::splat(0.4), WHITE);
                                 } else {
                                     // Rocher glace
                                     ball(&mut t, at + vec3(0., 1.5, 0.), vec3(2.2, 2.0, 1.8), rgb(0xb0bec5));
@@ -1379,9 +1616,9 @@ impl World {
                             }
                             // 7 Ponton Lagon : palmiers, jetee, bouees
                             7 => {
-                                // Palmier tropical
-                                path(&mut t, &[at, at + vec3(0.1, h * 0.4, 0.), at + vec3(-0.08, h * 0.75, 0.05), at + vec3(0., h * 0.95, 0.)], 0.2, rgb(0x6d4c41));
-                                for k in 0..7 {
+                                // Palmier tropical (allégé)
+                                tube(&mut o, at, at + vec3(0., h * 0.8, 0.), 0.15, 0.1, rgb(0x6d4c41));
+                                for k in 0..4 {
                                     let a = k as f32 * TAU / 7.;
                                     let tip = top + vec3(a.cos() * h * 0.5, -0.1, a.sin() * h * 0.5);
                                     path(&mut t, &[top, tip], 0.07, rgb(0x33691e));
@@ -1390,8 +1627,8 @@ impl World {
                                 if (i / 3) % 2 == 0 {
                                     tube(&mut t, at + vec3(side * 2., -0.5, 0.), at + vec3(side * 2., 2.5, 0.), 0.2, 0.18, rgb(0x5d4037));
                                     quad(&mut t, [
-                                        at + vec3(side * 1.5, 2.5, -1.2), at + vec3(side * 2.5, 2.5, -1.2),
-                                        at + vec3(side * 2.5, 2.5, 1.2), at + vec3(side * 1.5, 2.5, 1.2),
+                                        at + vec3(side * 1.5, 2.5, -1.2), at + vec3(side * 6.5, 2.5, -1.2),
+                                        at + vec3(side * 6.5, 2.5, 1.2), at + vec3(side * 1.5, 2.5, 1.2),
                                     ], rgb(0x8d6e63));
                                 }
                                 // Bouee
@@ -1442,13 +1679,16 @@ impl World {
                             }
                         }
                     }
-                    if !stand && i % 3 == 0 {
+                    if !stand && i % 3 == 0 && n != 0 {
                         let (a, b) = (w.edge(i, side * 16., 0.), w.edge(j, side * 16., 0.));
                         let (up, f) = (vec3(0., 1., 0.), a.lerp(b, 0.4));
                         quad(&mut o, [a, a.lerp(b, 0.03), a.lerp(b, 0.03) + up * 7., a + up * 7.], rgb(0xbbbbc4));
                         quad(&mut o, [a + up * 5.4, f + up * 5.6, f + up * 6.8, a + up * 7.], if i % 10 == 0 { rgb(0xd61c28) } else { WHITE });
                     }
                 }
+                // Mer + bateaux pour Plage Corail (section dédiée)
+                
+
             }
             // Piste quasi-unlit pour afficher la texture a pleine luminosite
             let tint = [WHITE, rgb(0xfff0e0), rgb(0xf0e0ff), rgb(0xf5faff), rgb(0xffe8e0), rgb(0xfff5e0), rgb(0xe8f0ff), WHITE, rgb(0xe8e8f0), rgb(0xe0f0e0)][n];
@@ -1460,12 +1700,14 @@ impl World {
             if n == 6 { for v in o.vertices.iter_mut() { if v.normal.w >= 2.5 { /* keep unlit neon */ } else if v.normal.w < 0.5 { v.normal.w = 0.35; } } }
 
             if n == 8 { for v in d.vertices.iter_mut().chain(t.vertices.iter_mut()) { v.normal.w = 3.; } }
+
             w.meshes.extend([r, c, d, t, s, o, q, gv, fe].into_iter().flat_map(split));
+            w.meshes.extend(extra_meshes.drain(..));
         }
         let mut sign = mesh(&load(include_bytes!("../assets/logo.png")));
         quad(&mut sign, [w.edge(3, -13., 8.8), w.edge(3, 13., 8.8), w.edge(3, 13., 14.3), w.edge(3, -13., 14.3)], WHITE);
         w.meshes.push(sign);
-        for i in (20..N).step_by(24) {
+        for i in (20..N).step_by(24).filter(|_| n != 0) {
             let mut fl = mesh(&white);
             let sag = |x: f32| 7.8 - 1.5 * (1. - (x / 12.).powi(2));
             for k in 0..14 {
@@ -1479,7 +1721,7 @@ impl World {
             let i = u as usize;
             let col = rgb([0xff2d6b, 0xff9a00, 0x1aa8ff][kind]);
             let pt = |side: f32, f: f32| { let y = if kind == 0 { 0.04 + f * 1.7 } else { 0.04 }; w.edge(i, x + side * 3., y).lerp(w.edge(i + 1, x + side * 3., y), f) };
-            for k in 0..6 {
+            for k in 0..4 {
                 let (a, b) = (k as f32 / 6., (k + 1) as f32 / 6.);
                 quad(&mut z, [pt(-1., a), pt(1., a), pt(1., b), pt(-1., b)], if k % 2 == 0 { col } else if kind == 2 { rgb(0x5cc8ff) } else { rgb(0xffe94a) });
             }
@@ -1490,27 +1732,216 @@ impl World {
         let mut c = mesh(&check);
         quad(&mut c, [w.edge(0, -9.5, 0.04), w.edge(0, 9.5, 0.04), w.edge(1, 9.5, 0.04), w.edge(1, -9.5, 0.04)], WHITE);
         quad(&mut c, [w.edge(1, -15.5, 7.), w.edge(1, 15.5, 7.), w.edge(1, 15.5, 9.), w.edge(1, -15.5, 9.)], WHITE);
-        for x in [-15.5, 15.5] { quad(&mut c, [w.edge(1, x, 0.), w.edge(1, x + 0.6 * x.signum(), 0.), w.edge(1, x + 0.6 * x.signum(), 7.), w.edge(1, x, 7.)], rgb(0x888890)); }
+        for x in [-15.5, 15.5].into_iter().filter(|_| n != 0) { quad(&mut c, [w.edge(1, x, 0.), w.edge(1, x + 0.6 * x.signum(), 0.), w.edge(1, x + 0.6 * x.signum(), 7.), w.edge(1, x, 7.)], rgb(0x888890)); }
         w.meshes.push(c);
         w
     }
 }
 
 // Ciel puis circuit ; laisse la caméra 3D et le matériau actifs
+// Plage Corail : île de sable, mer animée, écume, bateaux, phare et parasols
+fn seaside(w: &mut World) {
+    let sand = load(include_bytes!("../assets/beach.png"));
+    let water = load(include_bytes!("../assets/sea.png"));
+    let cloth = load(include_bytes!("../assets/cloth.png"));
+    let planks = load(include_bytes!("../assets/planks.png"));
+    let path = w.p.clone();
+    // point situé à `d` unités vers le large depuis le milieu de la piste
+    let shore = |i: usize, d: f32, y: f32| { let q = path[i % N] * vec3(1., 0., 1.); q + q.normalize() * d + vec3(0., y, 0.) };
+    let strip = |m: &mut Mesh, k: usize, (d0, y0): (f32, f32), (d1, y1): (f32, f32), col: Color, scale: f32, gloss: f32| {
+        let (i, j, start) = (k * 3, k * 3 + 3, m.vertices.len());
+        quad(m, [shore(i, d0, y0), shore(j, d0, y0), shore(j, d1, y1), shore(i, d1, y1)], col);
+        for v in &mut m.vertices[start..] { v.uv = vec2(v.position.x, v.position.z) / scale; v.normal = vec4(0., 1., 0., gloss); }
+    };
+    let ring = |m: &mut Mesh, a: (f32, f32), b: (f32, f32), col: Color, scale: f32, gloss: f32| { for k in 0..100 { strip(m, k, a, b, col, scale, gloss); } };
+    let (mut land, mut sea) = (mesh(&sand), mesh(&water));
+    for k in 0..100 {
+        let (a, b, o, start) = (shore(k * 3, -60., -0.15), shore(k * 3 + 3, -60., -0.15), vec3(0., -0.15, 0.), land.vertices.len());
+        quad(&mut land, [o, o, b, a], WHITE);
+        for v in &mut land.vertices[start..] { v.uv = vec2(v.position.x, v.position.z) / 14.; v.normal = vec4(0., 1., 0., 0.); }
+    }
+    let mut surface = mesh(&water);
+    for k in 0..100usize {
+        if k >= 36 && k < 62 {
+            strip(&mut land, k, (-60., -0.15), (-30., -0.15), WHITE, 14., 0.);
+            strip(&mut land, k, (30., -0.15), (44., -0.15), WHITE, 14., 0.);
+            strip(&mut land, k, (-28., -9.5), (28., -9.5), rgb(0xd8c8a0), 14., 0.);
+            let start = land.vertices.len();
+            strip(&mut land, k, (-30., -0.15), (-28., -9.5), rgb(0xa08868), 14., 0.);
+            strip(&mut land, k, (28., -9.5), (30., -0.15), rgb(0xa08868), 14., 0.);
+            for v in &mut land.vertices[start..] { v.uv = vec2(v.position.x + v.position.z, v.position.y) / 8.; }
+            strip(&mut surface, k, (-30., -0.72), (30., -0.72), Color::new(0.45, 0.9, 1.0, 0.42), 14., -4.);
+        } else {
+            strip(&mut land, k, (-60., -0.15), (44., -0.15), WHITE, 14., 0.);
+        }
+    }
+    for i in [108, 186] { quad(&mut land, [shore(i, -30., -9.5), shore(i, 30., -9.5), shore(i, 30., -0.15), shore(i, -30., -0.15)], rgb(0x8a7458)); }
+    w.water.push(surface);
+    ring(&mut land, (44., -0.15), (54., -1.0), rgb(0xc9a878), 14., 0.);
+    ring(&mut sea, (49.5, -0.6), (53., -0.66), rgb(0xffffff), 6., -4.);
+    ring(&mut sea, (52., -0.72), (130., -0.72), rgb(0xc8fff0), 34., -4.);
+    ring(&mut sea, (130., -0.72), (1300., -0.72), rgb(0x78bcf0), 55., -4.);
+    w.meshes.push(land);
+    w.meshes.push(sea);
+    let (mut hulls, mut sails) = (mesh(&planks), mesh(&cloth));
+    for k in 0..30usize {
+        let i = k * 10 + 5;
+        let at = shore(i, 64. + ((k * 37) % 70) as f32, -0.75);
+        let f = (shore(i + 3, 0., 0.) - shore(i, 0., 0.)).normalize();
+        let r = vec3(-f.z, 0., f.x);
+        let pt = |x: f32, y: f32, z: f32| at + r * x + vec3(0., y, 0.) + f * z;
+        let paint = rgb([0xe8333f, 0x1f6fd0, 0xffb400, 0x169a6a][k % 4]);
+        for st in [(-4.0f32, 1.2f32), (-2., 1.7), (0.5, 1.75), (2.8, 1.1), (4.6, 0.05)].windows(2) {
+            let ((z0, w0), (z1, w1)) = (st[0], st[1]);
+            for x in [-1.0f32, 1.0] {
+                quad(&mut hulls, [pt(x * w0 * 0.5, 0., z0), pt(x * w1 * 0.5, 0., z1), pt(x * w1, 1.0, z1), pt(x * w0, 1.0, z0)], WHITE);
+                quad(&mut hulls, [pt(x * w0, 1.0, z0), pt(x * w1, 1.0, z1), pt(x * w1, 1.5, z1), pt(x * w0, 1.5, z0)], paint);
+            }
+            quad(&mut hulls, [pt(-w0, 1.3, z0), pt(w0, 1.3, z0), pt(w1, 1.3, z1), pt(-w1, 1.3, z1)], rgb(0xf0dcb4));
+        }
+        tube(&mut hulls, pt(0., 1.3, 0.3), pt(0., 10.5, 0.3), 0.15, 0.09, rgb(0xc89060));
+        tri(&mut sails, pt(0., 10.2, 0.15), pt(0., 2.3, 0.15), pt(0.6, 2.4, -4.0), if k % 3 == 0 { paint } else { WHITE });
+        tri(&mut sails, pt(0., 8.8, 0.5), pt(0., 2.0, 0.5), pt(0.3, 2.0, 4.3), rgb(0xfff4dc));
+        tri(&mut sails, pt(0., 11.3, 0.3), pt(0., 10.5, 0.3), pt(0., 10.9, -1.0), paint);
+    }
+    // étoiles de mer, algues et coraux dans la fosse et au bord de la piste
+    let mut bed = mesh(&cloth);
+    for k in 0..96usize {
+        let i = 114 + (k * 7) % 66;
+        let side = if k % 2 == 0 { 1. } else { -1. };
+        let verge = k % 3 == 0;
+        let d = side * if verge { 10.2 + (k % 3) as f32 } else { 16. + ((k * 5) % 11) as f32 };
+        let at = shore(i, d, if verge { dive(i as f32) + 0.08 } else { -9.45 });
+        let col = rgb([0xff7a2a, 0xe8333f, 0xff6fa8, 0xffc22a][k % 4]);
+        if verge || k % 3 == 1 {
+            let size = if verge { 1.1 } else { 2.0 };
+            let point = |a: f32, r: f32| at + vec3(a.cos() * r, 0.02, a.sin() * r);
+            for n in 0..5 {
+                let a = n as f32 / 5. * TAU + k as f32;
+                for turn in [-0.63f32, 0.63] { tri(&mut bed, at + vec3(0., size * 0.35, 0.), point(a, size), point(a + turn, size * 0.4), col); }
+                ball(&mut bed, at + vec3(a.cos() * size * 0.45, size * 0.2, a.sin() * size * 0.45), Vec3::splat(size * 0.08), rgb(0xfff0d0));
+            }
+        } else if k % 6 == 2 {
+            let mut low = at;
+            for n in 0..5 {
+                let high = low + vec3(((n + k) as f32 * 1.7).sin() * 0.5, 1.1, 0.);
+                tube(&mut bed, low, high, 0.24 - n as f32 * 0.04, 0.2 - n as f32 * 0.04, rgb(if n % 2 == 0 { 0x2f9a4a } else { 0x52c060 }));
+                low = high;
+            }
+        } else {
+            for n in 0..5 {
+                let a = n as f32 * 1.26;
+                let tip = at + vec3(a.cos() * 1.3, 1.6 + (n % 3) as f32 * 0.6, a.sin() * 1.3);
+                tube(&mut bed, at, tip, 0.35, 0.16, col);
+                ball(&mut bed, tip, Vec3::splat(0.26), col);
+            }
+        }
+        if k % 16 == 15 { w.meshes.extend(split(std::mem::replace(&mut bed, mesh(&cloth)))); }
+    }
+    let plain = tex(2, 2, |_, _| WHITE);
+    for col in [0xff7a1a, 0xffd21f, 0x3fa0ff, 0xff4f9a] {
+        let mut fish = mesh(&plain);
+        let col = rgb(col);
+        ball(&mut fish, Vec3::ZERO, vec3(0.35, 0.62, 1.1), col);
+        ball(&mut fish, vec3(0., 0., 0.05), vec3(0.37, 0.6, 0.16), WHITE);
+        tri(&mut fish, vec3(0., 0., -0.95), vec3(0., 0.7, -1.9), vec3(0., -0.7, -1.9), col);
+        tri(&mut fish, vec3(0., 0.55, 0.3), vec3(0., 1.1, -0.5), vec3(0., 0.45, -0.6), col);
+        for x in [-0.27f32, 0.27] { ball(&mut fish, vec3(x, 0.16, 0.72), Vec3::splat(0.16), WHITE); ball(&mut fish, vec3(x * 1.45, 0.16, 0.78), Vec3::splat(0.08), BLACK); }
+        w.fish.push(fish);
+    }
+    let mut bubble = mesh(&plain);
+    ball(&mut bubble, Vec3::ZERO, Vec3::ONE, rgb(0xd8f6ff));
+    for v in &mut bubble.vertices { v.normal.w = 2.; }
+    w.bubble.push(bubble);
+    // phare sur son rocher
+    let at = shore(75, 80., -0.8);
+    ball(&mut sails, at, vec3(9., 2.6, 9.), rgb(0x8a8078));
+    for k in 0..6 {
+        let (y, t) = (1.8 + k as f32 * 3.2, k as f32 * 0.22);
+        cone(&mut sails, at, [3.3 - t, 3.08 - t, y, y + 3.2], 14, rgb(if k % 2 == 0 { 0xd8262e } else { 0xf8f4ea }));
+    }
+    let start = sails.vertices.len();
+    cone(&mut sails, at, [1.6, 1.6, 21., 23.4], 12, rgb(0xfff2a0));
+    for v in &mut sails.vertices[start..] { v.normal.w = 3.; }
+    cone(&mut sails, at, [2.3, 0., 23.4, 26.], 12, rgb(0xc4202a));
+    w.meshes.extend(split(hulls));
+    w.meshes.extend(split(sails));
+    // palmiers des deux côtés de la piste, groupés par deux emplacements
+    let (mut trunks, mut leaves) = (mesh(&planks), mesh(&cloth));
+    for (n, i) in (24..N - 20).step_by(12).enumerate() {
+        for d in [-18.0f32, 17.5].into_iter().filter(|&d| !(104..190).contains(&i) && !(d > 0. && near_stands(i))) {
+            let mut top = shore(i, d, -0.15);
+            for k in 0..4 {
+                let next = top + vec3(0.12 * k as f32, 1.6, 0.);
+                tube(&mut trunks, top, next, 0.34 - 0.04 * k as f32, 0.3 - 0.04 * k as f32, rgb(if k % 2 == 0 { 0xc8955a } else { 0xb07c46 }));
+                top = next;
+            }
+            for k in 0..8 {
+                let a = k as f32 / 8. * TAU + n as f32;
+                let (dir, side) = (vec3(a.cos(), 0., a.sin()), vec3(-a.sin(), 0., a.cos()));
+                let (mid, tip) = (top + dir * 1.8 + vec3(0., 0.6, 0.), top + dir * 3.6 - vec3(0., 0.6, 0.));
+                let col = rgb(if k % 2 == 0 { 0x2f9a3a } else { 0x46b83f });
+                tri(&mut leaves, top, mid + side * 0.8, mid - side * 0.8, col);
+                tri(&mut leaves, mid + side * 0.8, tip, mid - side * 0.8, col);
+            }
+            for k in 0..3 { let a = k as f32 * 2.1; ball(&mut trunks, top + vec3(a.cos() * 0.35, -0.25, a.sin() * 0.35), Vec3::splat(0.28), rgb(0x6b4424)); }
+        }
+        if n % 2 == 1 || i + 12 >= N - 20 {
+            w.meshes.extend(split(std::mem::replace(&mut trunks, mesh(&planks))));
+            w.meshes.extend(split(std::mem::replace(&mut leaves, mesh(&cloth))));
+        }
+    }
+    // parasols, serviettes, ballons et planches de surf, groupés par quatre
+    let (mut wood, mut fabric) = (mesh(&planks), mesh(&cloth));
+    for k in 0..75usize {
+        let i = k * 4 + 1;
+        if i > 20 && i < N - 20 && !(104..190).contains(&i) && !near_stands(i) {
+            let base = shore(i, 22. + ((k * 7) % 18) as f32, -0.12);
+            let (c0, c1) = [(0xff4d4d, 0xffffff), (0x2f8fff, 0xfff2a8), (0xff9a1f, 0x20c0b0)][k % 3];
+            tube(&mut wood, base, base + vec3(0.25, 3.4, 0.), 0.09, 0.08, WHITE);
+            let top = base + vec3(0.27, 4.0, 0.);
+            let rim = |n: usize| { let a = n as f32 / 12. * TAU; base + vec3(0.25 + a.cos() * 2.4, 2.9, a.sin() * 2.4) };
+            for n in 0..12 {
+                let col = rgb(if n % 2 == 0 { c0 } else { c1 });
+                tri(&mut fabric, top, rim(n), rim(n + 1), col);
+                tri(&mut fabric, rim(n), rim(n + 1), (rim(n) + rim(n + 1)) * 0.5 - vec3(0., 0.4, 0.), col);
+            }
+            let towel = base + vec3(1.6, 0.05, -1.6);
+            for n in 0..5 {
+                let z = n as f32 * 0.65;
+                quad(&mut fabric, [towel + vec3(0., 0., z), towel + vec3(1.8, 0., z), towel + vec3(1.8, 0., z + 0.65), towel + vec3(0., 0., z + 0.65)], rgb(if n % 2 == 0 { c0 } else { 0xfff8ee }));
+            }
+            if k % 3 == 0 { ball(&mut fabric, base + vec3(-1.7, 0.6, 1.1), Vec3::splat(0.6), rgb(c1)); ball(&mut fabric, base + vec3(-1.7, 1.12, 1.1), vec3(0.25, 0.12, 0.25), rgb(c0)); }
+            if k % 4 == 1 { ball(&mut wood, base + vec3(-2.4, 1.6, -0.8), vec3(0.5, 1.8, 0.12), rgb(c0)); ball(&mut wood, base + vec3(-2.4, 1.6, -0.8), vec3(0.12, 1.75, 0.15), WHITE); }
+        }
+        if k % 4 == 3 || k == 74 {
+            w.meshes.extend(split(std::mem::replace(&mut wood, mesh(&planks))));
+            w.meshes.extend(split(std::mem::replace(&mut fabric, mesh(&cloth))));
+        }
+    }
+}
+
+// profondeur de la piste sur la Plage Corail : plongée entre les segments 110 et 182
+fn dive(u: f32) -> f32 {
+    let smooth = |x: f32| { let k = x.clamp(0., 1.); k * k * (3. - 2. * k) };
+    -8. * smooth((u - 110.) / 12.) * smooth((182. - u) / 12.)
+}
 fn scene(w: &World, eye: Vec3, target: Vec3, fovy: f32, rot: f32, sw: f32, sh: f32) {
-    clear_background(BLACK);
+    clear_background(if eye.y < -0.72 { Color::new(0.02, 0.3, 0.45, 1.) } else { BLACK });
     flat(rot, sw, sh);
     let (d, tw) = (target - eye, sw * 1.5);
     let off = (d.x.atan2(d.z) / TAU * 3. * tw).rem_euclid(tw);
     for k in -1..2 {
-        draw_texture_ex(&w.sky, off + k as f32 * tw, 0., WHITE, DrawTextureParams { dest_size: Some(vec2(tw + 1., sh * 0.43)), ..Default::default() });
+        if eye.y >= -0.72 { draw_texture_ex(&w.sky, off + k as f32 * tw, 0., WHITE, DrawTextureParams { dest_size: Some(vec2(tw + 1., sh * 0.43)), ..Default::default() }); }
     }
-    set_camera(&Camera3D { position: eye, target, up: vec3(0., 1., 0.), fovy, aspect: Some(sw / sh), z_near: 0.35, z_far: 1500., ..Default::default() });
+    set_camera(&Camera3D { position: eye, target, up: vec3(0., 1., 0.), fovy, aspect: Some(sw / sh), z_near: 0.4, z_far: 800., ..Default::default() });
     w.mat.set_uniform("eye", eye);
     w.mat.set_uniform("rot", rot);
+    w.mat.set_uniform("time", (get_time() % 1000.) as f32);
     gl_use_material(&w.mat);
+    for m in &w.back { draw_mesh(m); }
     for (i, m) in w.meshes.iter().enumerate() {
-        if i == 0 || m.vertices.first().map_or(false, |v| v.position.distance(eye) < 430.) { draw_mesh(m); }
+        if i < 5 || m.vertices.first().map_or(false, |v| v.position.distance(eye) < 280.) { draw_mesh(m); }
     }
 }
 struct Car { u: f32, x: f32, v: f32, top: f32, lane: f32, spin: f32, m: Vec<Mesh>, far: Vec<Mesh>, boost: f32, stun: f32, y: f32, vy: f32 }
@@ -1528,7 +1959,7 @@ async fn main() {
     let mut preview: Option<((usize, usize), Vec<Mesh>)> = None;
     let _sides = [load(include_bytes!("../assets/side0.png")), load(include_bytes!("../assets/side1.png")), load(include_bytes!("../assets/side2.png")), load(include_bytes!("../assets/side3.png")), load(include_bytes!("../assets/side4.png"))];
     let _dets = [load(include_bytes!("../assets/det0.png")), load(include_bytes!("../assets/det1.png")), load(include_bytes!("../assets/det2.png")), load(include_bytes!("../assets/det3.png")), load(include_bytes!("../assets/det4.png"))];
-    let maps = [load(include_bytes!("../assets/map0.png")), load(include_bytes!("../assets/map1.png")), load(include_bytes!("../assets/map2.png")), load(include_bytes!("../assets/map3.png")), load(include_bytes!("../assets/map4.png")), load(include_bytes!("../assets/map5.png")), load(include_bytes!("../assets/map6.png")), load(include_bytes!("../assets/map7.png")), load(include_bytes!("../assets/map8.png")), load(include_bytes!("../assets/map0.png"))];
+    let maps = [load(include_bytes!("../assets/map_sugar.png")), load(include_bytes!("../assets/map1.png")), load(include_bytes!("../assets/map2.png")), load(include_bytes!("../assets/map3.png")), load(include_bytes!("../assets/map4.png")), load(include_bytes!("../assets/map5.png")), load(include_bytes!("../assets/map6.png")), load(include_bytes!("../assets/map7.png")), load(include_bytes!("../assets/map8.png")), load(include_bytes!("../assets/map0.png"))];
     let art = [load(include_bytes!("../assets/c3.png")), load(include_bytes!("../assets/c2.png")), load(include_bytes!("../assets/c1.png")), load(include_bytes!("../assets/go0.png")), load(include_bytes!("../assets/go1.png"))];
     let icons = [load(include_bytes!("../assets/it0.png")), load(include_bytes!("../assets/it1.png")), load(include_bytes!("../assets/it2.png")), load(include_bytes!("../assets/it3.png"))];
     let pilots = [load(include_bytes!("../assets/p0.png")), load(include_bytes!("../assets/p1.png")), load(include_bytes!("../assets/p2.png")), load(include_bytes!("../assets/p3.png")), load(include_bytes!("../assets/p4.png")), load(include_bytes!("../assets/p5.png")), load(include_bytes!("../assets/p6.png")), load(include_bytes!("../assets/p7.png"))];
@@ -1543,7 +1974,7 @@ async fn main() {
         set_fullscreen(true);
         let (rw, rh, dt) = (screen_width(), screen_height(), get_frame_time().min(0.04));
         // Force paysage : on ignore le mode portrait systeme
-        let port = false;
+        let _port = false;
         let (sw, sh) = (rw.max(rh), rw.min(rh));
         let rot = 0.0f32;
         let turn = |p: Vec2| if rot > 0. { vec2(rh - p.y, p.x) } else if rot < 0. { vec2(p.y, rw - p.x) } else { p };
@@ -1619,6 +2050,7 @@ async fn main() {
                 }
 
                 if c.boost > 0. { target = c.top * 1.45; acc = 90.; }
+                if r.w.frame(c.u).0.y < -1.2 { target = target.min(52.); }
                 if c.stun > 0. { target = 8.; }
                 c.boost -= dt;
                 c.stun -= dt;
@@ -1793,6 +2225,28 @@ async fn main() {
                     draw_cube(p + rt * r.cars[0].x + vec3(a.cos() * 2.3, 1.4 + (a * 2.).sin() * 0.6, a.sin() * 2.3), Vec3::splat(0.25), None, rgb(0x66ddff));
                 }
             }
+            if !r.w.fish.is_empty() {
+                let now = get_time() as f32;
+                for k in 0..36usize {
+                    let (c, _, rt, _, _) = r.w.frame((116 + (k * 13) % 62) as f32);
+                    let phase = now * (0.35 + (k % 5) as f32 * 0.07) + k as f32 * 1.7;
+                    let mut at = c + rt * (phase.sin() * 22.) + vec3(0., 1.8 + (k % 4) as f32 * 1.3 + (now * 2. + k as f32).sin() * 0.3, 0.);
+                    at.y = at.y.min(-1.3);
+                    let dir = rt * phase.cos().signum();
+                    let model = Mat4::from_cols(vec3(dir.z, 0., -dir.x).extend(0.), Vec4::Y, dir.extend(0.), at.extend(1.));
+                    stamp(&r.w.fish[k % 4], model * Mat4::from_scale(Vec3::splat(0.7 + (k % 3) as f32 * 0.25)));
+                }
+                for car in &r.cars {
+                    let (p, f, rt, _, _) = r.w.frame(car.u);
+                    if p.y > -1.2 { continue; }
+                    for k in 0..10usize {
+                        let life = (now * 0.9 + k as f32 * 0.317).fract();
+                        let at = p + rt * (car.x + ((k * 7) % 5) as f32 * 0.8 - 1.6) - f * (1.2 + (k % 3) as f32) + vec3(0., 0.5 + life * 4.5, 0.);
+                        if at.y < -0.8 { stamp(&r.w.bubble[0], Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(0.12 + 0.2 * life))); }
+                    }
+                }
+            }
+            for m in &r.w.water { draw_mesh(m); }
             gl_use_default_material();
             flat(rot, sw, sh);
             let me = &r.cars[0];
@@ -1855,12 +2309,17 @@ async fn main() {
             if bg.as_ref().map_or(true, |b| b.0 != circuit) { bg = Some((circuit, World::new(circuit))); }
             if let Some((_, w)) = bg.as_ref() {
                 let (p, f, rt, _, _) = w.frame(4.);
-                let a = get_time() as f32 * 0.25;
-                let eye = p + (rt * a.cos() + f * a.sin()) * 9. + vec3(0., 3.2, 0.);
+                let t = get_time() as f32;
+                // Orbite caméra et rotation véhicule dans le même sens (cohérent)
+                let a = t * 0.28;
+                let eye = p + (rt * a.cos() + f * a.sin()) * 8.2 + vec3(0., 2.6, 0.);
                 let side_axis = (p - eye).cross(Vec3::Y).normalize();
-                scene(w, eye, p - side_axis * 4.3 + vec3(0., 0.5, 0.), 50f32.to_radians(), rot, sw, sh);
+                scene(w, eye, p - side_axis * 3.2 + vec3(0., 0.35, 0.), 46f32.to_radians(), rot, sw, sh);
                 if preview.as_ref().map_or(true, |p| p.0 != (model, color)) { preview = Some(((model, color), car(model, color, &bodies, &white, true))); }
-                if let Some((_, m)) = &preview { draw_car(m, Mat4::from_cols(rt.extend(0.), Vec4::Y, f.extend(0.), p.extend(1.)), 0., 0., 0., 0.); }
+                // Spin du véhicule dans le même sens que l'orbite
+                let spin = Mat4::from_rotation_y(-t * 0.28);
+                let pos = Mat4::from_translation(p);
+                if let Some((_, m)) = &preview { draw_car(m, pos * spin, 0., 0., 0., 0.); }
             }
             gl_use_default_material();
             flat(rot, sw, sh);
@@ -1910,7 +2369,7 @@ async fn main() {
                 let (a, b) = ((k % 3) as f32, (k / 3) as f32);
                 draw_rectangle((sx + 40. - b * 3. + a * 16.) * s, (602. + b * 16.) * s, 16. * s, 16. * s, if k % 2 == 0 { WHITE } else { BLACK });
             }
-            text(["PRENDRE LE DÉPART", "START RACE"][lang], sx + 100., 655., 32., WHITE);
+            text(["COMMENCER", "START RACE"][lang], sx + 100., 655., 32., WHITE);
             pic(&flip_icon, vw - 100., 100., 80., 80., WHITE);
             if hit(vw - 100., 100., 80., 80.) { flip = -flip; }
             if hit(sx, 590., 400., 105.) {
@@ -1930,7 +2389,7 @@ async fn main() {
                     };
                     Car {
                         u: if i == 0 { -9.4 } else { -(i as f32) * 1.2 },
-                        x: if i % 2 == 0 { -4.5 } else { 4.5 },
+                        x: if i % 5 == 0 { -4.5 } else { 4.5 },
                         v: 0.,
                         top: if i == 0 { [92., 90., 98., 93.][model] } else { [92., 90., 98., 93.][m] * (1.04 - i as f32 * 0.012) },
                         lane: [-4., 3., 0., 4., -2., 2., -3., 1.][i],
